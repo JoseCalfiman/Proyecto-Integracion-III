@@ -5,7 +5,7 @@ from datetime import date, datetime
 from typing import Optional, Literal
 from uuid import UUID
 
-from pydantic import AliasChoices, AwareDatetime, BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import SecretStr, AliasChoices, AwareDatetime, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 
@@ -26,6 +26,46 @@ class ConsumptionForecastRead(BaseModel):
     historico: Optional[float] = None
 
 
+class WindowStatistics(BaseModel):
+    sample_count: int
+    media: Optional[float] = None
+    mediana: Optional[float] = None
+    std: Optional[float] = None
+    min: Optional[float] = None
+    max: Optional[float] = None
+    q1: Optional[float] = None
+    q3: Optional[float] = None
+    iqr: Optional[float] = None
+
+
+class WindowOutlier(BaseModel):
+    index: int
+    timestamp: datetime | float
+    temperature: float
+    consumption_kw: Optional[float] = None
+
+
+class PredictionDiagnostics(BaseModel):
+    schema_version: Literal[1]
+    recorded_at: datetime | float | None = None
+    reference_timestamp: datetime | float | None = None
+    temperature: Optional[WindowStatistics] = None
+    consumption_kw: Optional[WindowStatistics] = None
+    std_ddof: Literal[1]
+    factor_iqr: float
+    absolute_max_temp: float
+    umbral_alerta_minutos: float
+    sample_count: int
+    span_minutes: Optional[float] = None
+    std_temp: Optional[float] = None
+    iqr_temp: Optional[float] = None
+    outlier_count: int
+    outliers: list[WindowOutlier]
+    usable_sample_count: int
+    umbral_std_temp: float
+    condiciones: list[Literal["VENTANA_INSUFICIENTE", "DATOS_VARIABLES", "CON_ATIPICOS"]]
+
+
 class PredictionRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -36,10 +76,12 @@ class PredictionRead(BaseModel):
     remaining_time_min: Optional[float] = None
     risk_level: str
     calculation_date: Optional[datetime] = None
+    diagnostico: Optional[PredictionDiagnostics] = None
 
 
 class SensorDataCreate(BaseModel):
     id_chamber: UUID = Field(validation_alias=AliasChoices("id_chamber", "chamber_id"))
+    id_sensor: Optional[int] = Field(default=None, ge=1, strict=True, validation_alias=AliasChoices("id_sensor", "sensor_id"))
     temperature: float = Field(ge=-50, le=50, strict=True, allow_inf_nan=False)
     consumption_kw: float = Field(ge=0, le=999.999, strict=True, allow_inf_nan=False)
     timestamp: AwareDatetime = Field(validation_alias=AliasChoices("timestamp", "recorded_at"))
@@ -74,6 +116,24 @@ class HistoricalMeasurement(BaseModel):
     consumption_kw: Optional[float] = None
 
 
+class DescriptiveStats(BaseModel):
+    n: int
+    media: Optional[float] = None
+    mediana: Optional[float] = None
+    minimo: Optional[float] = None
+    maximo: Optional[float] = None
+    desviacion_estandar: Optional[float] = None
+    q1: Optional[float] = None
+    q3: Optional[float] = None
+    iqr: Optional[float] = None
+
+
+class ChamberStats(BaseModel):
+    id_chamber: UUID
+    temperature: DescriptiveStats
+    consumption_kw: DescriptiveStats
+
+
 class SensorDataRead(SensorDataCreate):
     """Lectura tal como se devuelve desde la base de datos."""
 
@@ -84,7 +144,7 @@ class SensorDataRead(SensorDataCreate):
     sensor_id: Optional[int] = None
 
 class ChamberCreate(BaseModel):
-    id_company: UUID
+    id_company: Optional[UUID] = None
     name: str = Field(min_length=1, max_length=100)
     location: Optional[str] = Field(default=None, max_length=200)
 
@@ -106,7 +166,6 @@ class ChamberRead(BaseModel):
     created_at: Optional[datetime] = None
 
 class AlertAction(BaseModel):
-    id_user: UUID  # temporal: saldrá del JWT cuando exista auth
     note: Optional[str] = Field(default=None, max_length=500)
 
 
@@ -127,6 +186,8 @@ class AlertRead(BaseModel):
     acknowledgment_date: Optional[datetime] = None
     id_user_resolved: Optional[UUID] = None
     resolution_date: Optional[datetime] = None
+    acknowledged_by: Optional[str] = None
+    resolved_by: Optional[str] = None
 
 
 class AlertAuditRead(BaseModel):
@@ -138,6 +199,7 @@ class AlertAuditRead(BaseModel):
     action: Optional[str] = None
     detail: Optional[str] = None
     action_date: Optional[datetime] = None
+    user_name: Optional[str] = None
 
 HaccpSeverity = Literal["low", "medium", "high", "critical"]
 
@@ -148,7 +210,6 @@ class HaccpRuleUpdate(BaseModel):
     tolerance_time_min: int = Field(ge=1, le=1440)
     severity: HaccpSeverity = "medium"
     active: bool = True
-    id_user_modified: Optional[UUID] = None  # temporal: saldrá del JWT
 
     @model_validator(mode="after")
     def check_range(self):
@@ -170,6 +231,9 @@ class HaccpRuleRead(BaseModel):
     active: bool
     review_date: Optional[datetime] = None
     id_user_modified: Optional[UUID] = None
+    # False: la cámara no tiene regla; los valores son solo sugerencias y no se monitorea.
+    has_rule: bool = True
+    modified_by_name: Optional[str] = None
 
 class GeminiChatRequest(BaseModel):
     pregunta: str = Field(
@@ -254,3 +318,70 @@ class GeminiChatResponse(BaseModel):
     mediciones_consideradas: int
 
     alertas_consideradas: int
+
+class LoginRequest(BaseModel):
+    email: str = Field(max_length=150)
+    password: SecretStr
+
+
+class ChamberSummary(ChamberStats):
+    name: Optional[str] = None
+    consumption_total_kw: Optional[float] = None
+    alerts: int
+    critical_alerts: int
+    pending_recommendations: int
+
+
+class StatsRankingEntry(BaseModel):
+    id_chamber: UUID
+    name: Optional[str] = None
+    value: float
+
+
+class StatsRankings(BaseModel):
+    top_alerts: list[StatsRankingEntry]
+    top_consumption: list[StatsRankingEntry]
+
+
+class StatsSummary(BaseModel):
+    chambers: list[ChamberSummary]
+    rankings: StatsRankings
+
+
+class PanelGateway(BaseModel):
+    id: UUID
+    nombre: Optional[str] = None
+    active: Optional[bool] = None
+    estado: Literal["unknown"] = "unknown"
+    ping_ms: None = None
+    ultima_conexion: Optional[datetime] = None
+    sensores: int
+
+
+class PanelSensor(BaseModel):
+    id: int
+    id_chamber: Optional[UUID] = None
+    ubicacion: Optional[str] = None
+    tipo: Optional[str] = None
+    modelo: Optional[str] = None
+    mqtt_identifier: Optional[str] = None
+    estado: Optional[str] = None
+    bateria: None = None
+    ultima_lectura: Optional[datetime] = None
+
+
+class PanelAlert(BaseModel):
+    id: int
+    id_chamber: Optional[UUID] = None
+    tipo: Literal["critica", "advertencia", "info"]
+    codigo: str
+    mensaje: Optional[str] = None
+    fecha: Optional[datetime] = None
+    estado: str
+    alert_type: Optional[str] = None
+
+
+class PanelHealth(BaseModel):
+    status: Literal["ok", "degraded"]
+    checked_at: datetime
+    checks: dict[str, Literal["ok", "error"]]
