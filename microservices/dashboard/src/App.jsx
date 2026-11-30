@@ -19,7 +19,6 @@ const TecnicoDashboard = lazy(() => import('./pages/tecnico/Dashboard'));
 const TecnicoAlertas = lazy(() => import('./pages/tecnico/Alertas'));
 const TecnicoChatIA = lazy(() => import('./pages/tecnico/ChatIA'));
 const TecnicoPanel = lazy(() => import('./pages/tecnico/PanelTecnico'));
-const TecnicoHistorial = lazy(() => import('./pages/tecnico/Historial'));
 
 const Soporte = lazy(() => import('./pages/Soporte'));
 const Configuracion = lazy(() => import('./pages/Configuracion'));
@@ -94,12 +93,13 @@ const AppRoutes = () => {
       } />
 
       <Route path="/historial" element={
-        <ProtectedRoute allowedRoles={['gerente', 'tecnico']}>
+        <ProtectedRoute allowedRoles={['gerente']}>
           <Layout>
-            {rol === 'gerente' ? <GerenteHistorial /> : <TecnicoHistorial />}
+            <GerenteHistorial />
           </Layout>
         </ProtectedRoute>
       } />
+
 
       {/* ==================================================== */}
       {/* RUTAS EXCLUSIVAS DEL GERENTE */}
